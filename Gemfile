@@ -8,7 +8,7 @@ gemspec
 # Specify development dependencies here
 gem "toys"
 gem "minitest", "~> 6.0", require: false
-gem "mocha", "~> 3.1.0", require: false
+gem "mocha", "~> 4.0.0", require: false
 gem "webmock", require: false
 gem "vcr"
 # 3.x turns off many Security, Lint and Style cops that run today
