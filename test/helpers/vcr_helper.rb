@@ -8,6 +8,12 @@ module VcrHelper
       VCR.turned_off(ignore_cassettes: true) do
         WebMock.enable_net_connect!
         block.call
+      rescue NoMethodError => e
+        # While VCR is off, `use_cassette` calls `run_failed!` on a nil
+        # cassette, hiding the error the block actually raised.
+        Kernel.raise(T.must(e.cause)) if e.name == :run_failed! && e.receiver.nil? && e.cause
+
+        Kernel.raise
       end
     else
       yield
