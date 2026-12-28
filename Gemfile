@@ -12,7 +12,7 @@ gem "mocha", "~> 3.1.0", require: false
 gem "webmock", require: false
 gem "vcr"
 # 3.x turns off many Security, Lint and Style cops that run today
-gem "rubocop-shopify", "~> 2.18", require: false
+gem "rubocop-shopify", "~> 3.1", require: false
 gem "rubocop-sorbet", require: false
 gem "rubocop-minitest", require: false
 gem "rubocop-rails", require: false
