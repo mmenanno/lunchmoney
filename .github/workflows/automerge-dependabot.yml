@@ -1,20 +1,33 @@
 name: Automerge Dependabot
 
+# `pull_request`, not `pull_request_target`: GitHub blocks the latter on public
+# repositories by default. Dependabot runs get the permissions listed below.
+# No pull request code is checked out or executed here.
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - synchronize
       - reopened
 
 permissions:
+  actions: read
+  checks: read
   contents: write
   pull-requests: write
 
 jobs:
   automerge:
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]'
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
+    timeout-minutes: 30
+    concurrency:
+      group: automerge-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
     steps:
       - name: Fetch Dependabot metadata
         id: dependabot-metadata
@@ -22,18 +35,58 @@ jobs:
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
 
-      - name: Enable auto-merge for Dependabot PRs
+      # This waits for CI itself instead of using `gh pr merge --auto`, which
+      # only waits for the checks that branch protection marks as required.
+      - name: Merge minor and patch updates once CI passes
         if: |
           (steps.dependabot-metadata.outputs.update-type == 'version-update:semver-minor' ||
            steps.dependabot-metadata.outputs.update-type == 'version-update:semver-patch')
-        run: gh pr merge --auto --merge "$PR_URL"
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          latest_run() {
+            gh run list --workflow "$1" "${@:2}" --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+          }
+
+          sha="$HEAD_SHA"
+          while true; do
+            pipeline=""
+            for _ in {1..30}; do
+              pipeline="$(latest_run check_pipeline.yml --commit "$sha" --event push)"
+              [[ -n "$pipeline" ]] && break
+              sleep 10
+            done
+            if [[ -z "$pipeline" ]]; then
+              echo "::error::No Check Pipeline run found for $sha"
+              exit 1
+            fi
+            gh run watch "$pipeline" --exit-status --interval 15
+
+            head="$(gh pr view "$PR_URL" --json headRefOid --jq .headRefOid)"
+            [[ "$head" == "$sha" ]] && break
+
+            # The RBI updater commits to the branch during CI. Follow that
+            # commit, and nothing else, then wait for its own CI run.
+            other="$(gh api "repos/$GH_REPO/compare/$sha...$head" --jq '[.files[].filename | select(startswith("sorbet/") | not)] | length')"
+            if [[ "$other" != "0" ]]; then
+              echo "::error::The branch gained changes outside sorbet/; not merging"
+              exit 1
+            fi
+            sha="$head"
+          done
+
+          # Security Audit only runs when the Gemfiles change.
+          audit="$(latest_run security-audit.yml --branch "$HEAD_REF")"
+          if [[ -n "$audit" ]]; then
+            gh run watch "$audit" --exit-status --interval 15
+          fi
+
+          gh pr merge "$PR_URL" --squash --match-head-commit "$sha"
 
       - name: Comment on major version updates
-        if: steps.dependabot-metadata.outputs.update-type == 'version-update:semver-major'
+        if: |
+          steps.dependabot-metadata.outputs.update-type == 'version-update:semver-major' &&
+          github.event.action == 'opened'
         run: |
-          gh pr comment ${{ github.event.pull_request.number }} --body "Hi @${{ github.repository_owner }}! This PR is for a major version update and will not be auto-merged. Please review it manually."
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          gh pr comment "$PR_URL" --body "Hi @${{ github.repository_owner }}! This PR is for a major version update and will not be auto-merged. Please review it manually."
