@@ -79,7 +79,6 @@ jobs:
           restore-keys: vcr-cassettes-
 
       - name: Run Tests (Using Cassettes)
-        if: matrix.ruby-version != '4.0'
         run: bin/toys test
 
       - name: Run Tests (With Remote Calls & Coverage Report)

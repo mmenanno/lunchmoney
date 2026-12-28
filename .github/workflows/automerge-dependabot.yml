@@ -61,13 +61,18 @@ jobs:
               echo "::error::No Check Pipeline run found for $sha"
               exit 1
             fi
-            gh run watch "$pipeline" --exit-status --interval 15
+            status=0
+            gh run watch "$pipeline" --exit-status --interval 15 || status=$?
 
             head="$(gh pr view "$PR_URL" --json headRefOid --jq .headRefOid)"
-            [[ "$head" == "$sha" ]] && break
+            if [[ "$head" == "$sha" ]]; then
+              [[ "$status" == 0 ]] || exit "$status"
+              break
+            fi
 
             # The RBI updater commits to the branch during CI. Follow that
-            # commit, and nothing else, then wait for its own CI run.
+            # commit, and nothing else, then wait for its own CI run. A failure
+            # before it may only mean the RBIs were stale.
             other="$(gh api "repos/$GH_REPO/compare/$sha...$head" --jq '[.files[].filename | select(startswith("sorbet/") | not)] | length')"
             if [[ "$other" != "0" ]]; then
               echo "::error::The branch gained changes outside sorbet/; not merging"
